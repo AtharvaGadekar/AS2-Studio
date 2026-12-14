@@ -1,0 +1,12 @@
+node_modules/
+.env
+.DS_Store
+as2-demo-certs/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+uploads/*
+!uploads/.gitkeep

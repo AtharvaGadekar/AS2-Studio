@@ -1,0 +1,235 @@
+doctype html
+html(lang="en")
+  head
+    meta(charset="utf-8")
+    meta(name="viewport", content="width=device-width, initial-scale=1")
+    title AS2 Studio · Beeceptor
+    link(rel="stylesheet", href="/vendor/bootstrap/css/bootstrap.min.css")
+    link(rel="stylesheet", href="/styles.css")
+  body
+    #app(v-cloak data-endpoint=endpoint)
+      main.main-area
+        .page-content
+          .endpoint-head
+            div
+              .eyebrow ENDPOINT
+              h1 AS2 endpoint
+              p.endpoint-url {{ endpoint }}
+          .endpoint-actions
+              button.btn.btn-light.btn-sm(type="button" @click="copyEndpoint") Copy URL
+              button.btn.btn-primary.btn-sm(type="button" @click="showRules=true") ⚙ Mock Rules ({{ rules.length }})
+          .endpoint-tabs
+            button(:class="{selected: activeTab==='activity'}" @click="activeTab='activity'") Activity
+            button(:class="{selected: activeTab==='rules'}" @click="activeTab='rules'") Rules <span class="tab-count">{{ rules.length }}</span>
+            button(:class="{selected: activeTab==='files'}" @click="activeTab='files'") Certificates & files
+          .dashboard-grid(v-if="activeTab==='activity'")
+            section.panel.activity-panel.inspector-activity
+              .panel-toolbar
+                div
+                  h2 Incoming requests
+                  p Live traffic received by this endpoint
+              .request-list(v-if="events.length")
+                article.request-card(v-for="event in events" :key="event._id" :class="{expanded: selected && selected._id===event._id}")
+                  button.request-row(type="button" :class="{chosen: selected && selected._id===event._id}" @click="selectEvent(event)")
+                    span.method-pill {{ event.method || 'POST' }}
+                    span.request-main
+                      strong {{ event.path || '/as2' }}
+                      small {{ event.matchedRule || 'No matching rule' }}
+                    span.request-outcome
+                      b(:class="event.processingStatus < 400 ? 'status-ok' : 'status-bad'") {{ event.processingStatus < 400 ? 'Processed' : (event.processingStatus ? 'Failed' : 'Received') }}
+                    span.request-meta
+                      b(:class="event.httpStatus < 400 ? 'status-ok' : 'status-bad'") {{ event.httpStatus || event.status || 200 }}
+                      small {{ formatTime(event.createdAt) }}
+                  .request-inspector(v-if="selected && selected._id===event._id")
+                    .inspector-column
+                      .inspector-heading
+                        strong Request Body
+                        .inspector-tools
+                          button.text-tool(type="button" @click="openHeaders('Request headers', selected.headers)") View Headers
+                          button.icon-tool(type="button" title="Toggle decrypted and encrypted body" @click="requestBodyMode = requestBodyMode === 'decoded' ? 'wire' : 'decoded'") {{ requestBodyMode === 'decoded' ? 'RAW' : 'EDI' }}
+                      .body-viewer
+                        .body-viewer-meta {{ requestBodyMode === 'decoded' && selected.extracted ? 'Decrypted AS2 payload' : 'Encrypted S/MIME request · base64 capture' }}
+                        pre.body-content(v-text="requestBodyMode === 'decoded' && selected.extracted ? selected.extracted : (selected.body || '(empty body)')")
+                      details.processing-details
+                        summary AS2 validation and processing
+                        pre.code-block(v-text="(selected.steps || []).join(String.fromCharCode(10)) || 'No AS2 processing details recorded.'")
+                    .inspector-column
+                      .inspector-heading
+                        strong Response Body
+                        .inspector-tools
+                          button.text-tool(type="button" @click="openHeaders('Response headers', selected.responseHeaders)") View Headers
+                      .response-status
+                        span(:class="selected.processingStatus < 400 ? 'status-ok' : 'status-bad'") {{ selected.httpStatus || selected.status || 200 }}
+                        span {{ selected.responseHeaders && selected.responseHeaders['content-type'] || 'text/plain' }}
+                        span.response-disposition(v-if="selected.processingStatus") MDN {{ selected.processingStatus < 400 ? 'processed' : 'failed' }}
+                      .body-viewer.response-viewer
+                        pre.body-content(v-text="selected.responseBody || '(empty body)'")
+              .empty-state(v-else)
+                .empty-icon ⇄
+                strong Waiting for an AS2 request
+                p Send a request to your endpoint. Incoming traffic will appear here.
+                code {{ endpoint }}
+          section.panel.rules-panel(v-if="activeTab==='rules'")
+            .panel-toolbar
+              div
+                h2 Request matching rules
+                p Match AS2 requests and configure the response returned by this endpoint.
+              button.btn.btn-primary.btn-sm(type="button" @click="openRule()") + New rule
+            .table-responsive(v-if="rules.length")
+              table.table.align-middle
+                thead: tr
+                  th Rule
+                  th Request match
+                  th Response
+                  th
+                tbody
+                  tr(v-for="rule in rules" :key="rule._id")
+                    td: strong {{ rule.name }}
+                    td: code {{ rule.method }} {{ rule.path }}<br><small>From {{ rule.as2From || 'any' }} → To {{ rule.as2To || 'any' }}</small>
+                    td {{ rule.responseMode === 'mdn' ? 'MDN response' : 'Custom response' }} · {{ rule.status }}
+                    td: span.rule-enabled {{ rule.enabled === false ? 'Disabled' : 'Enabled' }}
+            .empty-state(v-else)
+              .empty-icon ◈
+              strong No rules configured
+              p Add a rule to decide how matching AS2 requests should be handled.
+              button.btn.btn-primary.btn-sm(type="button" @click="openRule()") Create your first rule
+          section.panel.files-panel(v-if="activeTab==='files'")
+            .panel-toolbar
+              div
+                h2 Certificates & message files
+                p Upload partner certificates or AS2 message files for inspection and decryption.
+            .upload-grid
+              .upload-card
+                .upload-card-icon ◇
+                h3 Certificates and keys
+                p Upload partner certificates and private keys used to inspect encrypted or signed AS2 messages.
+                label.form-label Sender verification certificate
+                label.file-input-label Choose file
+                  input(type="file" @change="uploadFile($event, 'sender-certificate')")
+                label.form-label Receiver certificate for message decryption
+                label.file-input-label Choose file
+                  input(type="file" @change="uploadFile($event, 'receiver-certificate')")
+                label.form-label Receiver private key for message decryption
+                label.file-input-label Choose file
+                  input(type="file" @change="uploadFile($event, 'receiver-private-key')")
+                label.form-label MDN signing certificate <span class="optional">Optional; defaults to receiver identity</span>
+                label.file-input-label Choose file
+                  input(type="file" @change="uploadFile($event, 'mdn-certificate')")
+                label.form-label MDN signing private key <span class="optional">Optional; defaults to receiver identity</span>
+                label.file-input-label Choose file
+                  input(type="file" @change="uploadFile($event, 'mdn-private-key')")
+              .upload-card
+                .upload-card-icon ▤
+                h3 AS2 message
+                p Upload a captured AS2 message to decrypt and inspect its MIME contents.
+                label.upload-button(for="message-upload") Upload message file
+                input#message-upload(type="file" @change="uploadFile($event, 'message')" accept=".eml,.mime,.p7m,.dat,*/*")
+                small Supported files: EML, MIME, P7M, DAT
+            .uploaded-files(v-if="files.length")
+              h3 Uploaded in this session
+              .file-row(v-for="file in files" :key="file.id") {{ file.name }} <span>{{ formatSize(file.size) }}</span>
+            .prototype-note Keys and certificates are stored locally and mapped to their roles above. Signed MDN generation uses the receiver identity unless a separate MDN signing identity is uploaded.
+      .modal-backdrop-custom.rules-backdrop(v-if="showRules" @click.self="showRules=false")
+        .rules-modal
+          .rules-modal-head
+            h2 Mock Rules
+            label.rules-switch Rules enabled
+              input(type="checkbox" v-model="rulesEnabled" @change="setRulesEnabled")
+              span.switch-ui
+            button.close-button(type="button" @click="showRules=false") ×
+          .rules-modal-list(v-if="rules.length")
+            article.rule-row(v-for="(rule,index) in rules" :key="rule._id")
+              .rule-condition
+                span.method-pill {{ rule.method }}
+                code {{ rule.path }}
+                small(v-if="rule.as2From || rule.as2To") {{ rule.as2From || '*' }} → {{ rule.as2To || '*' }}
+              .rule-description {{ rule.name }} <span>· {{ rule.responseMode === 'mdn' ? 'AS2 MDN' : 'Custom response' }} {{ rule.status }}</span>
+              .rule-controls
+                input.rule-toggle(type="checkbox" :checked="rule.enabled !== false" @change="toggleRule(rule,$event.target.checked)")
+                button.rule-icon(type="button" title="Edit rule" @click="editRule(rule)") ✎
+                button.rule-icon(type="button" title="Duplicate rule" @click="duplicateRule(rule)") ▢
+                button.rule-icon.delete(type="button" title="Delete rule" @click="deleteRule(rule)") ⌫
+          .rules-empty(v-else)
+            strong No rules configured yet
+            span Create a rule to match an incoming AS2 request and define its response.
+          .rules-modal-footer
+            button.btn.btn-primary(type="button" @click="openRule()") + New Rule
+      .modal-backdrop-custom.editor-backdrop(v-if="showRule" @click.self="showRule=false")
+        .rule-modal
+          .modal-heading
+            div
+              h2 {{ editingId ? 'Edit Mock Rule' : 'Create Mock Rule' }}
+              p Configure what this endpoint matches and returns.
+            button.close-button(type="button" @click="showRule=false") ×
+          form(@submit.prevent="saveRule")
+            label.form-label Rule name
+            input.form-control(v-model="draft.name" required placeholder="e.g. Retail partner inbound")
+            .form-section-title When following condition is matched (for request)
+            .row.g-3
+              .col-4
+                label.form-label Method
+                select.form-select(v-model="draft.method")
+                  option POST
+                  option PUT
+              .col-8
+                label.form-label Path
+                input.form-control(v-model="draft.path" required placeholder="/as2")
+              .col-6
+                label.form-label AS2-From <span class="optional">Optional</span>
+                input.form-control(v-model="draft.as2From" placeholder="Sender identifier")
+              .col-6
+                label.form-label AS2-To <span class="optional">Optional</span>
+                input.form-control(v-model="draft.as2To" placeholder="Receiver identifier")
+            .form-section-title Certificates used by this rule
+            .row.g-3
+              .col-6
+                label.form-label Receiver private key
+                select.form-select(v-model="draft.receiverKeyId")
+                  option(value="") Use default receiver key
+                  option(v-for="file in files.filter(f => f.role === 'receiver-private-key')" :key="file.id" :value="file.id") {{ file.name }}
+              .col-6
+                label.form-label Receiver certificate
+                select.form-select(v-model="draft.receiverCertId")
+                  option(value="") Use default receiver certificate
+                  option(v-for="file in files.filter(f => f.role === 'receiver-certificate')" :key="file.id" :value="file.id") {{ file.name }}
+              .col-6
+                label.form-label Sender signature certificate
+                select.form-select(v-model="draft.senderCertId")
+                  option(value="") Use default sender certificate
+                  option(v-for="file in files.filter(f => f.role === 'sender-certificate')" :key="file.id" :value="file.id") {{ file.name }}
+              .col-6
+                label.form-label MDN signing certificate <span class="optional">Optional</span>
+                select.form-select(v-model="draft.mdnCertId")
+                  option(value="") Use receiver certificate
+                  option(v-for="file in files.filter(f => f.role === 'mdn-certificate')" :key="file.id" :value="file.id") {{ file.name }}
+              .col-6
+                label.form-label MDN signing private key <span class="optional">Optional</span>
+                select.form-select(v-model="draft.mdnKeyId")
+                  option(value="") Use receiver private key
+                  option(v-for="file in files.filter(f => f.role === 'mdn-private-key')" :key="file.id" :value="file.id") {{ file.name }}
+            .form-section-title Do the following (for response)
+            .row.g-3
+              .col-6
+                label.form-label Response type
+                select.form-select(v-model="draft.responseMode")
+                  option(value="mdn") AS2 MDN
+                  option(value="custom") Custom response
+              .col-6
+                label.form-label HTTP status
+                input.form-control(type="number" min="100" max="599" v-model.number="draft.status")
+            label.form-label.mt-3 Response body <span class="optional">Optional for MDN</span>
+            textarea.form-control(v-model="draft.responseBody" rows="3" placeholder="Custom response content")
+            .modal-footer
+              button.btn.btn-light(type="button" @click="showRule=false") Cancel
+              button.btn.btn-primary(type="submit") Save rule
+      .modal-backdrop-custom.headers-backdrop(v-if="headerModal" @click.self="headerModal=null")
+        .headers-modal(role="dialog" aria-modal="true")
+          .headers-modal-head
+            h2 {{ headerModal.title }}
+            button.close-button(type="button" aria-label="Close headers" @click="headerModal=null") ×
+          pre.headers-content(v-text="pretty(headerModal.values)")
+          .headers-modal-footer
+            button.btn.btn-light(type="button" @click="headerModal=null") Close
+      .toast-message(v-if="toast") {{ toast }}
+    script(src="/vendor/vue.global.prod.js")
+    script(src="/app.js")
